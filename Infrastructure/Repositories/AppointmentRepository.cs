@@ -239,7 +239,8 @@ namespace Infrastructure.Repositories
                      JOIN Profile pr ON pr.Id = a.StaffId 
                      JOIN AppointmentsStatus st ON st.Id = a.StatusId
                      Left JOIN MedicalRecords mr ON mr.AppointmentId = a.Id
-                    WHERE a.OwnersId = @ownerId AND a.IsActive = true ", new { ownerId = ownerId });
+                    WHERE a.OwnersId = @ownerId AND a.IsActive = true
+                    ORDER BY a.Date DESC, a.Id DESC", new { ownerId = ownerId });
                 return data;
             }
         }
@@ -259,7 +260,8 @@ namespace Infrastructure.Repositories
                      JOIN Profile pr ON pr.Id = a.StaffId 
                      JOIN AppointmentsStatus st ON st.Id = a.StatusId
                      JOIN MedicalRecords mr ON mr.AppointmentId = a.Id
-                    WHERE a.PatientsId = @patientId AND a.IsActive = true ", new { patientId = patientId });
+                    WHERE a.PatientsId = @patientId AND a.IsActive = true
+                    ORDER BY a.Date DESC, a.Id DESC", new { patientId = patientId });
                 return data;
             }
         }
@@ -279,7 +281,17 @@ namespace Infrastructure.Repositories
                 var totalData = await _db.ExecuteScalarAsync<int>(countQuery + whereSql, parameters);
 
                 sqlQuery += whereSql;
-                sqlQuery += " ORDER BY a.Date DESC, a.Id DESC";
+                var sortColumn = filter?.SortProp?.Trim().ToLowerInvariant() switch
+                {
+                    "invoicedate" => "a.CreatedAt",
+                    "id" or "appointmentid" => "a.Id",
+                    _ => "a.Date"
+                };
+                var sortDirection = string.Equals(filter?.SortMode, "asc", StringComparison.OrdinalIgnoreCase)
+                    ? "ASC"
+                    : "DESC";
+
+                sqlQuery += $" ORDER BY {sortColumn} {sortDirection}, a.Id {sortDirection}";
 
                 if (filter?.Take > 0)
                 {
@@ -314,7 +326,17 @@ namespace Infrastructure.Repositories
                 var totalData = await _db.ExecuteScalarAsync<int>(countQuery + whereSql, parameters);
 
                 sqlQuery += whereSql;
-                sqlQuery += " ORDER BY a.Date DESC, a.Id DESC";
+                var sortColumn = filter?.SortProp?.Trim().ToLowerInvariant() switch
+                {
+                    "invoicedate" => "a.CreatedAt",
+                    "id" or "appointmentid" => "a.Id",
+                    _ => "a.Date"
+                };
+                var sortDirection = string.Equals(filter?.SortMode, "asc", StringComparison.OrdinalIgnoreCase)
+                    ? "ASC"
+                    : "DESC";
+
+                sqlQuery += $" ORDER BY {sortColumn} {sortDirection}, a.Id {sortDirection}";
 
                 if (filter?.Take > 0)
                 {
@@ -344,7 +366,7 @@ namespace Infrastructure.Repositories
                 ApplyDetailFilters(filter, "a.Date", whereClause, parameters);
 
                 sqlQuery += " WHERE " + string.Join(" AND ", whereClause);
-                sqlQuery += " ORDER BY a.Date DESC LIMIT @Take";
+                sqlQuery += " ORDER BY a.Date DESC, a.Id DESC LIMIT @Take";
 
                 var data = await _db.QueryAsync<AppointmentsDetailResponse>(sqlQuery, parameters);
 
@@ -428,6 +450,7 @@ namespace Infrastructure.Repositories
                 ApplyDetailFilters(filter, "a.Date", whereClause, parameters);
 
                 sqlQuery += " WHERE " + string.Join(" AND ", whereClause);
+                sqlQuery += " ORDER BY a.Date DESC, a.Id DESC";
 
                 var data = await _db.QueryAsync<AppointmentMedicalDetailResponse>(sqlQuery, parameters);
 

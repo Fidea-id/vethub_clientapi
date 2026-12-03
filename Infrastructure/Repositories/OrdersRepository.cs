@@ -115,6 +115,19 @@ namespace Infrastructure.Repositories
 
                 int offset = (filter.PageNumber - 1) * filter.PageSize;
 
+                var sortColumn = filter.SortProp?.Trim().ToLowerInvariant() switch
+                {
+                    "date" => "o.Date",
+                    "ordernumber" => "o.OrderNumber",
+                    "type" => "o.Type",
+                    "totalprice" => "o.TotalPrice",
+                    "status" => "o.Status",
+                    _ => "o.Date"
+                };
+                var sortDirection = string.Equals(filter.SortMode, "asc", StringComparison.OrdinalIgnoreCase)
+                    ? "ASC"
+                    : "DESC";
+
                 string query = $@"
                 SELECT
                     o.Id AS Id,
@@ -135,7 +148,7 @@ namespace Infrastructure.Repositories
                 LEFT JOIN Profile p ON o.StaffId = p.Id
                 LEFT JOIN Owners c ON o.ClientId = c.Id
                 {whereClause}
-                ORDER BY o.Id DESC
+                ORDER BY {sortColumn} {sortDirection}, o.Id {sortDirection}
                 LIMIT @Limit OFFSET @Offset;";
 
                 parameters.Add("Limit", filter.PageSize);

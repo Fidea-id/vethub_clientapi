@@ -20,11 +20,13 @@ namespace ClientVetHub.Controllers
         private readonly IAppointmentService _appointmentService;
         private readonly IProfileService _profileService;
         private readonly INotificationService _iNotificationService;
-        public AppointmentsController(IAppointmentService appointmentService, INotificationService iNotificationService, IProfileService profileService)
+        private readonly NotificationUtil _notificationUtil;
+        public AppointmentsController(IAppointmentService appointmentService, INotificationService iNotificationService, IProfileService profileService, NotificationUtil notificationUtil)
         {
             _appointmentService = appointmentService;
             _iNotificationService = iNotificationService;
             _profileService = profileService;
+            _notificationUtil = notificationUtil;
         }
 
         [HttpGet("Today")]
@@ -101,7 +103,7 @@ namespace ClientVetHub.Controllers
 
                 //create notif
                 var url = "appointment";
-                var notif = NotificationUtil.SetCreateNotifRequest(data.StaffId, "New Appointment", $"Appointment from {data.OwnersName} at {data.Date.ToString("dd/MMMM/yyyy")}", url);
+                var notif = _notificationUtil.SetCreateNotifRequest(data.StaffId, "New Appointment", $"Appointment from {data.OwnersName} at {data.Date.ToString("dd/MMMM/yyyy")}", url);
                 await _iNotificationService.CreateRequestAsync(notif, dbName);
 
                 return Ok(data);
@@ -139,7 +141,7 @@ namespace ClientVetHub.Controllers
 
                 //create notif
                 var url = "";
-                var notif = NotificationUtil.SetUpdateNotifRequest(newData.StaffId, "Reschedule Appointment", $"Appointment reschedule", url);
+                var notif = _notificationUtil.SetUpdateNotifRequest(newData.StaffId, "Reschedule Appointment", $"Appointment reschedule", url);
                 await _iNotificationService.CreateRequestAsync(notif, dbName);
 
                 return Ok(newData);
@@ -162,7 +164,7 @@ namespace ClientVetHub.Controllers
 
                 //create notif
                 var url = "";
-                var notif = NotificationUtil.SetUpdateNotifRequest(data.StaffId, "Update Appointment Status", $"Appointment updated to {data.StatusName}", url);
+                var notif = _notificationUtil.SetUpdateNotifRequest(data.StaffId, "Update Appointment Status", $"Appointment updated to {data.StatusName}", url);
                 await _iNotificationService.CreateRequestAsync(notif, dbName);
 
                 return Ok(data);
@@ -183,7 +185,7 @@ namespace ClientVetHub.Controllers
 
                 //create notif
                 var url = "";
-                var notif = NotificationUtil.SetUpdateNotifRequest(newData.StaffId, "Update Appointment", $"Appointment updated", url);
+                var notif = _notificationUtil.SetUpdateNotifRequest(newData.StaffId, "Update Appointment", $"Appointment updated", url);
                 await _iNotificationService.CreateRequestAsync(notif, dbName);
                 return Ok(newData);
             }
@@ -200,7 +202,7 @@ namespace ClientVetHub.Controllers
             {
                 var dbName = User.FindFirstValue("Entity");
                 await _appointmentService.DeleteAsync(id, dbName);
-                var notif = NotificationUtil.SetDeleteNotifRequest(0, "Appointment Deleted", $"Appointment deleted");
+                var notif = _notificationUtil.SetDeleteNotifRequest(0, "Appointment Deleted", $"Appointment deleted");
                 await _iNotificationService.CreateRequestAsync(notif, dbName);
                 return Ok(default(Appointments));
             }

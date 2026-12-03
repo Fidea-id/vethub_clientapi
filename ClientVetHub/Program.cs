@@ -7,15 +7,23 @@ using Serilog.Events;
 
 var builder = WebApplication.CreateBuilder(args);
 var services = builder.Services;
-builder.Host.UseSerilog((ctx, lc) => lc
-    .MinimumLevel.Information()
-    .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
-    .WriteTo.Console()
-);
+builder.Host.UseSerilog((ctx, lc) =>
+{
+    lc.MinimumLevel.Information()
+      .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning);
+
+    if (ctx.HostingEnvironment.IsProduction())
+    {
+        lc.MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", LogEventLevel.Warning)
+          .MinimumLevel.Override("System.Net.Http.HttpClient", LogEventLevel.Warning);
+    }
+
+    lc.WriteTo.Console();
+});
 
 // Add services to the container.
-services.AddInfrastructureServices();
-services.AddApplicationServices();
+services.AddInfrastructureServices(builder.Configuration);
+services.AddApplicationServices(builder.Configuration);
 
 services.AddControllers();
 services.AddHttpContextAccessor();
@@ -56,12 +64,8 @@ services.AddSwaggerGen(c =>
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
-//if (app.Environment.IsDevelopment())
-//{
 app.UseSwagger();
-
 app.UseSwaggerUI();
-//}
 
 app.UseCustomExceptionHandler();
 

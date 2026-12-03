@@ -1256,7 +1256,6 @@ namespace Application.Services.Implementations
                 //        var clinics = await _unitOfWork.ClinicsRepository.GetAll(dbName);
                 //        var clinic = clinics.FirstOrDefault();
 
-                //        var baseurl = "https://app.vethub.id/Appointment/PubInvoice";
 
                 //        var code = EncryptionHelper.EncryptString(dbName);
                 //        var urlId = EncryptionHelper.EncryptString(medicalRecord.Id.ToString());

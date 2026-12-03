@@ -13,13 +13,13 @@ namespace Application.Services.Implementations
         public MasterSessionVersionValidator(HttpClient httpClient, IConfiguration configuration)
         {
             _httpClient = httpClient;
-            _masterApiUri = configuration["MyAppSettings:Environment"] switch
+            var masterApiBaseUrl = configuration["ServiceEndpoints:MasterApiBaseUrl"];
+            if (!Uri.TryCreate(masterApiBaseUrl, UriKind.Absolute, out var masterApiUri))
             {
-                "LOCAL" => "https://localhost:44382/api/",
-                "STAGING" => "https://mastersg.vethub.id/api/",
-                "PRODUCTION" => "https://master.vethub.id/api/",
-                _ => throw new InvalidOperationException("Environment invalid")
-            };
+                throw new InvalidOperationException("ServiceEndpoints:MasterApiBaseUrl must be a valid absolute URI.");
+            }
+
+            _masterApiUri = masterApiUri.ToString().TrimEnd('/') + "/";
         }
 
         public async Task<bool> IsValidAsync(int userId, int sessionVersion, CancellationToken cancellationToken = default)

@@ -3,6 +3,7 @@ using Domain.Interfaces.Clients;
 using Infrastructure.Data;
 using Infrastructure.Email;
 using Infrastructure.Repositories;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using System.Net.Mail;
@@ -11,8 +12,39 @@ namespace Infrastructure
 {
     public static class ConfigureServices
     {
-        public static IServiceCollection AddInfrastructureServices(this IServiceCollection services)
+        public static IServiceCollection AddInfrastructureServices(this IServiceCollection services, IConfiguration configuration)
         {
+            var tenantConnectionString = configuration.GetConnectionString("TenantDb");
+            var masterConnectionString = configuration.GetConnectionString("MasterDb");
+            var smtpHost = configuration["Smtp:Host"];
+            var smtpPortValue = configuration["Smtp:Port"];
+            var smtpUsername = configuration["Smtp:Username"];
+            var smtpPassword = configuration["Smtp:Password"];
+            var smtpFromEmail = configuration["Smtp:FromEmail"];
+            var smtpFromName = configuration["Smtp:FromName"];
+
+            if (string.IsNullOrWhiteSpace(tenantConnectionString))
+            {
+                throw new InvalidOperationException("ConnectionStrings:TenantDb must be configured.");
+            }
+
+            if (string.IsNullOrWhiteSpace(masterConnectionString))
+            {
+                throw new InvalidOperationException("ConnectionStrings:MasterDb must be configured.");
+            }
+
+            if (!int.TryParse(smtpPortValue, out var smtpPort) || smtpPort <= 0)
+            {
+                throw new InvalidOperationException("Smtp:Port must be a valid port.");
+            }
+
+            if (string.IsNullOrWhiteSpace(smtpHost) || string.IsNullOrWhiteSpace(smtpUsername) ||
+                string.IsNullOrWhiteSpace(smtpPassword) || string.IsNullOrWhiteSpace(smtpFromEmail) ||
+                string.IsNullOrWhiteSpace(smtpFromName))
+            {
+                throw new InvalidOperationException("Smtp configuration is incomplete.");
+            }
+
             services.AddTransient<IDBFactory, DBFactory>();
             services.AddScoped<ITenantProvisioning, TenantProvisioning>();
             //Repository
@@ -55,11 +87,11 @@ namespace Infrastructure
 
             //EmailSender
             services.AddScoped<IEmailSender, EmailSender>();
-            services.AddFluentEmail("info@vethub.id", "VetHub").AddRazorRenderer()
-                .AddSmtpSender(new SmtpClient("live.smtp.mailtrap.io", 587)
+            services.AddFluentEmail(smtpFromEmail, smtpFromName).AddRazorRenderer()
+                .AddSmtpSender(new SmtpClient(smtpHost, smtpPort)
                 {
                     UseDefaultCredentials = false,
-                    Credentials = new NetworkCredential("api", "eb649b68f5ad386f9ccd1971ba8c04c5"),
+                    Credentials = new NetworkCredential(smtpUsername, smtpPassword),
                     EnableSsl = true
                 });
             return services;

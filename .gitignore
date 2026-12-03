@@ -63,6 +63,9 @@ project.lock.json
 project.fragment.lock.json
 artifacts/
 
+# Server-only production configuration containing secrets
+appsettings.Production.json
+
 # ASP.NET Scaffolding
 ScaffoldingReadMe.txt
 

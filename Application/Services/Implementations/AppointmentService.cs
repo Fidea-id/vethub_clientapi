@@ -13,6 +13,7 @@ using Domain.Interfaces;
 using Domain.Interfaces.Clients;
 using Domain.Utils;
 using FluentEmail.Core.Models;
+using Microsoft.Extensions.Configuration;
 using Newtonsoft.Json;
 using System.Web;
 using static DevExpress.Utils.SafeXml;
@@ -24,17 +25,26 @@ namespace Application.Services.Implementations
     {
         private readonly IEmailSender _emailsender;
         private readonly ICacheService _cache;
+        private readonly string _invoiceBaseUrl;
         //private const string AppointmentCacheKeyAll = "appointment:all";
         //private const string AppointmentCacheKeyById = "appointment:id:";
         //private const string AppointmentStatusCacheKeyAll = "appointmentStatus:all";
         //private const string AppointmentDetailCacheKeyAll = "appointmentDetail:all";
         //private const string AppointmentDetailCacheKeyById = "appointmentDetail:id:";
         //private const string MedicalInvoiceCacheKeyById = "medicalInvoiceResponse:id:";
-        public AppointmentService(IUnitOfWork unitOfWork, IGenericRepository<Appointments, AppointmentsFilter> repository, ICurrentUserService currentUser, IEmailSender emailsender, ICacheService cache)
+        public AppointmentService(IUnitOfWork unitOfWork, IGenericRepository<Appointments, AppointmentsFilter> repository, ICurrentUserService currentUser, IEmailSender emailsender, ICacheService cache, IConfiguration configuration)
         : base(unitOfWork, repository, currentUser)
         {
             _emailsender = emailsender;
             _cache = cache;
+
+            var webBaseUrl = configuration["ServiceEndpoints:WebBaseUrl"];
+            if (!Uri.TryCreate(webBaseUrl, UriKind.Absolute, out var webUri))
+            {
+                throw new InvalidOperationException("ServiceEndpoints:WebBaseUrl must be a valid absolute URI.");
+            }
+
+            _invoiceBaseUrl = webUri.ToString().TrimEnd('/') + "/Appointment/PubInvoice";
         }
 
         public async Task SendInvoiceEmail(string dbName, int appointmentId)
@@ -48,8 +58,6 @@ namespace Application.Services.Implementations
                 {
                     var clinics = await _unitOfWork.ClinicsRepository.GetAll(dbName);
                     var clinic = clinics.FirstOrDefault();
-
-                    var baseurl = "https://app.vethub.id/Appointment/PubInvoice";
 
                     var code = HttpUtility.UrlEncode(EncryptionHelper.EncryptString(dbName));
                     var urlId = HttpUtility.UrlEncode(EncryptionHelper.EncryptString(medicalRecord.Id.ToString()));
@@ -65,7 +73,7 @@ namespace Application.Services.Implementations
                         {
                             ClinicName = clinic.Name,
                             OwnerName = owner.Name,
-                            Url = baseurl + queryUrl,
+                            Url = _invoiceBaseUrl + queryUrl,
                             Date = DateTime.Now
                         }
                     };

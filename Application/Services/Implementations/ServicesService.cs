@@ -10,10 +10,12 @@ namespace Application.Services.Implementations
     public class ServicesService : GenericService<Domain.Entities.Models.Clients.Services, ServicesRequest, Domain.Entities.Models.Clients.Services, ServicesFilter>, IServicesService
     {
         private readonly INotificationService _notificationService;
-        public ServicesService(IUnitOfWork unitOfWork, IGenericRepository<Domain.Entities.Models.Clients.Services, ServicesFilter> repository, ICurrentUserService currentUser, INotificationService notificationService)
+        private readonly NotificationUtil _notificationUtil;
+        public ServicesService(IUnitOfWork unitOfWork, IGenericRepository<Domain.Entities.Models.Clients.Services, ServicesFilter> repository, ICurrentUserService currentUser, INotificationService notificationService, NotificationUtil notificationUtil)
         : base(unitOfWork, repository, currentUser)
         {
             _notificationService = notificationService;
+            _notificationUtil = notificationUtil;
         }
 
         public override async Task<Domain.Entities.Models.Clients.Services> CreateRequestAsync(ServicesRequest request, string? dbName)
@@ -24,7 +26,7 @@ namespace Application.Services.Implementations
 
             //create notif
             var url = "services";
-            var notif = NotificationUtil.SetCreateNotifRequest(currentUserId, "Create Service", $"Service created", url);
+            var notif = _notificationUtil.SetCreateNotifRequest(currentUserId, "Create Service", $"Service created", url);
             await _notificationService.CreateRequestAsync(notif, dbName);
 
             return result;
@@ -37,7 +39,7 @@ namespace Application.Services.Implementations
 
             //create notif
             var url = "services";
-            var notif = NotificationUtil.SetUpdateNotifRequest(currentUserId, "Update Service", $"Service updated", url);
+            var notif = _notificationUtil.SetUpdateNotifRequest(currentUserId, "Update Service", $"Service updated", url);
             await _notificationService.CreateRequestAsync(notif, dbName);
 
             return result;
@@ -49,7 +51,7 @@ namespace Application.Services.Implementations
             var currentUserId = await _currentUser.UserId;
 
             //create notif
-            var notif = NotificationUtil.SetDeleteNotifRequest(currentUserId, "Delete Service", $"Service deleted");
+            var notif = _notificationUtil.SetDeleteNotifRequest(currentUserId, "Delete Service", $"Service deleted");
             await _notificationService.CreateRequestAsync(notif, dbName);
         }
     }

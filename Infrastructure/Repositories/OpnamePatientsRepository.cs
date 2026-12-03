@@ -116,6 +116,16 @@ namespace Infrastructure.Repositories
 
                 var totalData = await _db.ExecuteScalarAsync<int>(countSql, parameters);
 
+                var sortColumn = filter?.SortProp?.Trim().ToLowerInvariant() switch
+                {
+                    "starttime" => "op.StartTime",
+                    "endtime" => "op.EndTime",
+                    _ => "op.StartTime"
+                };
+                var sortDirection = string.Equals(filter?.SortMode, "asc", StringComparison.OrdinalIgnoreCase)
+                    ? "ASC"
+                    : "DESC";
+
                 var query = $@"
                     SELECT
                         op.Id AS Id,
@@ -137,7 +147,7 @@ namespace Infrastructure.Repositories
                     INNER JOIN Patients p ON p.Id = a.PatientsId
                     INNER JOIN Opnames o ON o.Id = op.OpnameId
                     WHERE {string.Join(" AND ", whereClause)}
-                    ORDER BY op.Id DESC
+                    ORDER BY {sortColumn} {sortDirection}, op.Id {sortDirection}
                     LIMIT @Take OFFSET @Skip;";
 
                 var data = await _db.QueryAsync<OpnamePatientsDetailResponse>(query, parameters);

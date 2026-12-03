@@ -21,13 +21,15 @@ namespace ClientVetHub.Controllers
         private readonly INotificationService _notificationService;
         private readonly IProfileService _profileService;
         private readonly ILogger<MedicalRecordsController> _logger;
+        private readonly NotificationUtil _notificationUtil;
         public MedicalRecordsController(IMedicalRecordService medicalRecordService, INotificationService notificationService,
-            IProfileService profileService, ILogger<MedicalRecordsController> logger)
+            IProfileService profileService, ILogger<MedicalRecordsController> logger, NotificationUtil notificationUtil)
         {
             _medicalRecordService = medicalRecordService;
             _notificationService = notificationService;
             _profileService = profileService;
             _logger = logger;
+            _notificationUtil = notificationUtil;
         }
 
         [HttpGet]
@@ -101,9 +103,9 @@ namespace ClientVetHub.Controllers
 
                 //create notif
                 var url = "appointment/medicalrecord/"+create.AppointmentId;
-                var notif = NotificationUtil.SetCreateNotifRequest(create.StaffId, "Create Medical Record", $"Medical Record created", url);
+                var notif = _notificationUtil.SetCreateNotifRequest(create.StaffId, "Create Medical Record", $"Medical Record created", url);
                 await _notificationService.CreateRequestAsync(notif, dbName);
-                var notifOwner = NotificationUtil.SetCreateNotifRequest(ownerData.Id, "Create Medical Record", $"Medical Record created", url);
+                var notifOwner = _notificationUtil.SetCreateNotifRequest(ownerData.Id, "Create Medical Record", $"Medical Record created", url);
                 await _notificationService.CreateRequestAsync(notifOwner, dbName);
                 return Ok(create);
             }
@@ -126,8 +128,8 @@ namespace ClientVetHub.Controllers
 
                 //create notif
                 var url = "appointment";
-                var notif = NotificationUtil.SetCreateNotifRequest(int.Parse(id), "Create Medical Payment", $"Medical payment created", url);
-                var notifOwner = NotificationUtil.SetCreateNotifRequest(ownerData.Id, "Create Medical Record", $"Medical Record created", url);
+                var notif = _notificationUtil.SetCreateNotifRequest(int.Parse(id), "Create Medical Payment", $"Medical payment created", url);
+                var notifOwner = _notificationUtil.SetCreateNotifRequest(ownerData.Id, "Create Medical Record", $"Medical Record created", url);
                 await _notificationService.CreateRequestAsync(notif, dbName);
                 await _notificationService.CreateRequestAsync(notifOwner, dbName);
                 _logger.LogInformation("[PAYMENT_CREATE] Stage=after_notification Tenant={Tenant} OrderId={OrderId}", dbName, request.OrderId);
@@ -166,7 +168,7 @@ namespace ClientVetHub.Controllers
                 var userId = User.FindFirstValue("Id");
                 var updated = await _medicalRecordService.UpdateDiscountAsync(id, request, dbName);
 
-                var notif = NotificationUtil.SetUpdateNotifRequest(int.Parse(userId), "Update Medical Discount", "Medical record discount updated", "appointment");
+                var notif = _notificationUtil.SetUpdateNotifRequest(int.Parse(userId), "Update Medical Discount", "Medical record discount updated", "appointment");
                 await _notificationService.CreateRequestAsync(notif, dbName);
                 return Ok(updated);
             }
@@ -321,7 +323,7 @@ namespace ClientVetHub.Controllers
 
                 //create notif
                 var url = "";
-                var notif = NotificationUtil.SetUpdateNotifRequest(create.Staff.Id, "Update Medical Record", $"Medical Record updated", url);
+                var notif = _notificationUtil.SetUpdateNotifRequest(create.Staff.Id, "Update Medical Record", $"Medical Record updated", url);
                 await _notificationService.CreateRequestAsync(notif, dbName);
                 return Ok(create);
             }
@@ -342,7 +344,7 @@ namespace ClientVetHub.Controllers
 
                 //create notif
                 var url = "";
-                var notif = NotificationUtil.SetUpdateNotifRequest(int.Parse(userId), "Update Medical Record Prescription", $"Medical Record Prescription updated", url);
+                var notif = _notificationUtil.SetUpdateNotifRequest(int.Parse(userId), "Update Medical Record Prescription", $"Medical Record Prescription updated", url);
                 _logger.LogInformation("[PHARMACY_UPDATE] Stage=before_notification Tenant={Tenant} MedicalRecordId={MedicalRecordId}", dbName, id);
                 await _notificationService.CreateRequestAsync(notif, dbName);
                 _logger.LogInformation("[PHARMACY_UPDATE] Stage=after_notification Tenant={Tenant} MedicalRecordId={MedicalRecordId}", dbName, id);
@@ -367,7 +369,7 @@ namespace ClientVetHub.Controllers
 
                 //create notif
                 var url = "";
-                var notif = NotificationUtil.SetUpdateNotifRequest(newData.StaffId, "Update Medical Record", $"Medical Record updated", url);
+                var notif = _notificationUtil.SetUpdateNotifRequest(newData.StaffId, "Update Medical Record", $"Medical Record updated", url);
                 await _notificationService.CreateRequestAsync(notif, dbName);
                 return Ok(newData);
             }

@@ -15,17 +15,20 @@ namespace Infrastructure.Data
 
     public class DBFactory : IDBFactory
     {
-        private readonly IConfiguration _configuration;
+        private readonly string _tenantConnectionString;
+        private readonly string _masterConnectionString;
+
         public DBFactory(IConfiguration configuration)
         {
-            _configuration = configuration;
+            _tenantConnectionString = configuration.GetConnectionString("TenantDb")
+                ?? throw new InvalidOperationException("ConnectionStrings:TenantDb must be configured.");
+            _masterConnectionString = configuration.GetConnectionString("MasterDb")
+                ?? throw new InvalidOperationException("ConnectionStrings:MasterDb must be configured.");
         }
 
         public IDbConnection GetDbConnection(string dbName)
         {
-            var environment = _configuration.GetSection("MyAppSettings")["Environment"];
-            var connectionString = SchemaUpdater.GetConnectionString(environment, dbName)
-                       + ";Pooling=true;Min Pool Size=0;Max Pool Size=25;Connection Timeout=60;";
+            var connectionString = BuildTenantConnectionString(dbName, 25, 60);
 
             var connection = new MySqlConnection(connectionString);
             connection.Open();
@@ -34,11 +37,15 @@ namespace Infrastructure.Data
 
         public IDbConnection GetMasterDbConnection()
         {
-            var environment = _configuration.GetSection("MyAppSettings")["Environment"];
-            var connectionString = SchemaUpdater.GetMasterConnectionString(environment)
-                       + ";Pooling=true;Min Pool Size=0;Max Pool Size=10;Connection Timeout=60;";
+            var builder = new MySqlConnectionStringBuilder(_masterConnectionString)
+            {
+                Pooling = true,
+                MinimumPoolSize = 0,
+                MaximumPoolSize = 10,
+                ConnectionTimeout = 60
+            };
 
-            var connection = new MySqlConnection(connectionString);
+            var connection = new MySqlConnection(builder.ConnectionString);
             connection.Open();
             return connection;
         }
@@ -59,9 +66,26 @@ namespace Infrastructure.Data
 
         public string GetConnectionString(string dbName)
         {
-            var environment = _configuration.GetSection("MyAppSettings")["Environment"];
-            return SchemaUpdater.GetConnectionString(environment, dbName)
-                       + ";Pooling=true;Min Pool Size=0;Max Pool Size=50;Connection Timeout=30;";
+            return BuildTenantConnectionString(dbName, 50, 30);
+        }
+
+        private string BuildTenantConnectionString(string dbName, uint maximumPoolSize, uint connectionTimeout)
+        {
+            if (string.IsNullOrWhiteSpace(dbName))
+            {
+                throw new ArgumentException("Database name is required.", nameof(dbName));
+            }
+
+            var builder = new MySqlConnectionStringBuilder(_tenantConnectionString)
+            {
+                Database = dbName,
+                Pooling = true,
+                MinimumPoolSize = 0,
+                MaximumPoolSize = maximumPoolSize,
+                ConnectionTimeout = connectionTimeout
+            };
+
+            return builder.ConnectionString;
         }
     }
 }

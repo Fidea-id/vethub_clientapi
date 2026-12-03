@@ -1,7 +1,9 @@
+using Application.Configuration;
 using Application.Services.Contracts;
 using Application.Services.Implementations;
 using Application.Utils;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using StackExchange.Redis;
@@ -12,8 +14,10 @@ namespace Application
 {
     public static class ConfigureServices
     {
-        public static IServiceCollection AddApplicationServices(this IServiceCollection services)
+        public static IServiceCollection AddApplicationServices(this IServiceCollection services, IConfiguration configuration)
         {
+            var jwtOptions = JwtOptions.FromConfiguration(configuration);
+
             services.AddScoped(typeof(IGenericService<,,,>), typeof(GenericService<,,,>));
 
             services.AddScoped<IMasterService, MasterService>();
@@ -33,6 +37,8 @@ namespace Application
             services.AddScoped<IFinancialService, FinancialService>();
             services.AddScoped<ICurrentUserService, CurrentUserService>();
             services.AddScoped<ISessionVersionValidator, MasterSessionVersionValidator>();
+            services.AddSingleton(jwtOptions);
+            services.AddSingleton<NotificationUtil>();
             services.AddHttpClient();
 
             services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
@@ -45,9 +51,9 @@ namespace Application
                     ValidateLifetime = true,
                     RequireExpirationTime = false,
                     ClockSkew = TimeSpan.Zero,
-                    ValidAudience = JwtUtil.Audience,
-                    ValidIssuer = JwtUtil.Issuer,
-                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(JwtUtil.Key))
+                    ValidAudience = jwtOptions.Audience,
+                    ValidIssuer = jwtOptions.Issuer,
+                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Key))
                 };
                 options.Events = new JwtBearerEvents
                 {
@@ -79,7 +85,13 @@ namespace Application
 
             services.AddSingleton<IConnectionMultiplexer>(sp =>
             {
-                var config = ConfigurationOptions.Parse("31.58.103.244:6379,password=BFvnAqcptn");
+                var redisConnectionString = configuration.GetConnectionString("Redis");
+                if (string.IsNullOrWhiteSpace(redisConnectionString))
+                {
+                    throw new InvalidOperationException("ConnectionStrings:Redis must be configured.");
+                }
+
+                var config = ConfigurationOptions.Parse(redisConnectionString);
                 config.ResolveDns = true;
                 return ConnectionMultiplexer.Connect(config);
             });

@@ -209,6 +209,8 @@ namespace Application.Services.Implementations
                     Status = filter.Status,
                     MinPrice = filter.MinPrice,
                     MaxPrice = filter.MaxPrice,
+                    SortProp = filter.SortProp,
+                    SortMode = filter.SortMode,
                     PageNumber = filter.PageNumber,
                     PageSize = filter.PageSize
                 };

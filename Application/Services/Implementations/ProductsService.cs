@@ -19,11 +19,13 @@ namespace Application.Services.Implementations
     {
         private ILogger<ProductsService> _logger;
         private readonly INotificationService _notificationService;
-        public ProductsService(IUnitOfWork unitOfWork, IGenericRepository<Products, ProductsFilter> repository, ILoggerFactory loggerFactory, ICurrentUserService currentUser, INotificationService notificationService)
+        private readonly NotificationUtil _notificationUtil;
+        public ProductsService(IUnitOfWork unitOfWork, IGenericRepository<Products, ProductsFilter> repository, ILoggerFactory loggerFactory, ICurrentUserService currentUser, INotificationService notificationService, NotificationUtil notificationUtil)
         : base(unitOfWork, repository, currentUser)
         {
             _logger = loggerFactory.CreateLogger<ProductsService>();
             _notificationService = notificationService;
+            _notificationUtil = notificationUtil;
         }
         public override async Task<Products> UpdateAsync(int id, ProductsRequest request, string? dbName)
         {
@@ -33,7 +35,7 @@ namespace Application.Services.Implementations
 
             //create notif
             var url = "products/form/" + result.Id;
-            var notif = NotificationUtil.SetUpdateNotifRequest(currentUserId, "Update Product", $"Product updated", url);
+            var notif = _notificationUtil.SetUpdateNotifRequest(currentUserId, "Update Product", $"Product updated", url);
             await _notificationService.CreateRequestAsync(notif, dbName);
 
             return result;
@@ -45,7 +47,7 @@ namespace Application.Services.Implementations
             var currentUserId = await _currentUser.UserId;
 
             //create notif
-            var notif = NotificationUtil.SetDeleteNotifRequest(currentUserId, "Delete Product", $"Product deleted");
+            var notif = _notificationUtil.SetDeleteNotifRequest(currentUserId, "Delete Product", $"Product deleted");
             await _notificationService.CreateRequestAsync(notif, dbName);
         }
 
@@ -134,7 +136,7 @@ namespace Application.Services.Implementations
 
                 //create notif
                 var url = "products/form/" + newId;
-                var notif = NotificationUtil.SetCreateNotifRequest(staffId, "Create New Product", $"Product created", url);
+                var notif = _notificationUtil.SetCreateNotifRequest(staffId, "Create New Product", $"Product created", url);
                 await _notificationService.CreateRequestAsync(notif, dbName);
 
                 //add event log
@@ -234,7 +236,7 @@ namespace Application.Services.Implementations
 
                 //create notif
                 var url = "products/form/" + newId;
-                var notif = NotificationUtil.SetCreateNotifRequest(staffId, "Create New Product", $"Product created", url);
+                var notif = _notificationUtil.SetCreateNotifRequest(staffId, "Create New Product", $"Product created", url);
                 await _notificationService.CreateRequestAsync(notif, dbName);
 
                 return newProducts;

@@ -20,12 +20,14 @@ namespace ClientVetHub.Controllers
         private readonly IOrdersService _orderService;
         private readonly INotificationService _notificationService;
         private readonly IProfileService _profileService;
+        private readonly NotificationUtil _notificationUtil;
 
-        public OrdersController(IOrdersService orderService, INotificationService notificationService, IProfileService profileService)
+        public OrdersController(IOrdersService orderService, INotificationService notificationService, IProfileService profileService, NotificationUtil notificationUtil)
         {
             _orderService = orderService;
             _notificationService = notificationService;
             _profileService = profileService;
+            _notificationUtil = notificationUtil;
         }
 
         [HttpGet("Dashboard")]
@@ -97,7 +99,7 @@ namespace ClientVetHub.Controllers
 
                 //create notif
                 var url = "";
-                var notif = NotificationUtil.SetCreateNotifRequest(ownerData.Id, "Create Order", $"Order type {data.Type} created", url);
+                var notif = _notificationUtil.SetCreateNotifRequest(ownerData.Id, "Create Order", $"Order type {data.Type} created", url);
                 await _notificationService.CreateRequestAsync(notif, dbName);
                 return Ok(data);
             }
@@ -117,7 +119,7 @@ namespace ClientVetHub.Controllers
 
                 //create notif
                 var url = "";
-                var notif = NotificationUtil.SetCreateNotifRequest(ownerData.Id, "Order Payment Created", $"Order type {data.Type} payment created", url);
+                var notif = _notificationUtil.SetCreateNotifRequest(ownerData.Id, "Order Payment Created", $"Order type {data.Type} payment created", url);
                 await _notificationService.CreateRequestAsync(notif, dbName);
                 return Ok(data);
             }
