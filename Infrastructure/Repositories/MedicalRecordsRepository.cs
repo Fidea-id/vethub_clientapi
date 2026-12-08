@@ -936,7 +936,12 @@ namespace Infrastructure.Repositories
         {
             using var _db = _dbFactory.GetDbConnection(dbName);
 
-            string sql = @"
+            var yearPredicate = year is >= 1 and < 9999
+                ? @"a.Date >= STR_TO_DATE(CONCAT(LPAD(@Year, 4, '0'), '-01-01'), '%Y-%m-%d')
+                    AND a.Date < DATE_ADD(STR_TO_DATE(CONCAT(LPAD(@Year, 4, '0'), '-01-01'), '%Y-%m-%d'), INTERVAL 1 YEAR)"
+                : "YEAR(a.Date) = @Year";
+
+            string sql = $@"
                 SELECT 
                     p.Id AS DoctorId,
                     p.Name AS DoctorName,
@@ -951,7 +956,7 @@ namespace Infrastructure.Repositories
                     AND a.IsActive = 1
                     AND p.IsActive = 1
                     AND p.Roles <> 'Admin'
-                    AND YEAR(a.Date) = @Year
+                    AND {yearPredicate}
                 GROUP BY 
                     p.Id, p.Name, MONTH(a.Date)
                 ORDER BY 

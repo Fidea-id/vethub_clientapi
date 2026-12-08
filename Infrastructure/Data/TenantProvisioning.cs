@@ -4,6 +4,8 @@ using DevExpress.Xpo.DB;
 using DevExpress.Xpo.Metadata;
 using Domain.Entities.Models.Clients.XPO;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
+using System.Diagnostics;
 
 namespace Infrastructure.Data
 {
@@ -15,15 +17,25 @@ namespace Infrastructure.Data
     {
         private readonly IDBFactory _dbFactory;
         private readonly ILogger<TenantProvisioning> _logger;
+        private readonly IHostEnvironment _environment;
 
-        public TenantProvisioning(IDBFactory dbFactory, ILogger<TenantProvisioning> logger)
+        public TenantProvisioning(IDBFactory dbFactory, ILogger<TenantProvisioning> logger, IHostEnvironment environment)
         {
             _dbFactory = dbFactory;
             _logger = logger;
+            _environment = environment;
         }
 
         public async Task ProvisionTenantAsync(string dbName)
         {
+            var stopwatch = Stopwatch.StartNew();
+            const string provider = "MySql";
+            const string operation = "TenantSchemaProvisioning";
+            _logger.LogInformation(
+                "Tenant provisioning started. Database {DatabaseName}, Provider {Provider}, Environment {Environment}, Operation {Operation}, Status {Status}",
+                dbName, provider, _environment.EnvironmentName, operation, "Started");
+            try
+            {
             // Step 1: Buat DB kalau belum ada
             using (var masterConnection = _dbFactory.GetMasterDbConnection())
             {
@@ -34,13 +46,28 @@ namespace Infrastructure.Data
 
                 if (dbExists == null)
                 {
-                    _logger.LogInformation("Creating database {dbName}", dbName);
+                    _logger.LogInformation(
+                        "Creating tenant database. Database {DatabaseName}, Provider {Provider}, Environment {Environment}, Operation {Operation}, Status {Status}",
+                        dbName, provider, _environment.EnvironmentName, operation, "CreatingDatabase");
                     await masterConnection.ExecuteAsync($"CREATE DATABASE `{dbName}`;");
                 }
             }
 
             // Step 2: Jalankan XPO untuk create / update schema
             AutoCreateDB(dbName);
+            stopwatch.Stop();
+            _logger.LogInformation(
+                "Tenant provisioning completed. Database {DatabaseName}, Provider {Provider}, Environment {Environment}, Operation {Operation}, Status {Status}, DurationMs {DurationMs}",
+                dbName, provider, _environment.EnvironmentName, operation, "Succeeded", stopwatch.ElapsedMilliseconds);
+            }
+            catch (Exception exception)
+            {
+                stopwatch.Stop();
+                _logger.LogError(
+                    "Tenant provisioning failed. Database {DatabaseName}, Provider {Provider}, Environment {Environment}, Operation {Operation}, Status {Status}, DurationMs {DurationMs}, ExceptionType {ExceptionType}",
+                    dbName, provider, _environment.EnvironmentName, operation, "Failed", stopwatch.ElapsedMilliseconds, exception.GetType().Name);
+                throw;
+            }
         }
 
         private void AutoCreateDB(string dbName)
@@ -91,8 +118,6 @@ namespace Infrastructure.Data
             };
 
             string xpoConn = $"XpoProvider=MySql;{rawConn}";
-
-            _logger.LogInformation("Using XPO connection: {conn}", xpoConn);
 
             // Tunggu 0.5–1 detik untuk memastikan DB siap setelah CREATE DATABASE
             Thread.Sleep(800);

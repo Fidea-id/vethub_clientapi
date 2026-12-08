@@ -51,6 +51,19 @@ namespace Application.Services.Implementations
                 throw new ArgumentException("Every prescription must contain ProductName and Type.", nameof(prescriptions));
             }
 
+            foreach (var item in prescriptionItems)
+            {
+                if (!double.IsFinite(item.Price) || !double.IsFinite(item.Quantity)
+                    || item.Price < 0 || item.Quantity < 0)
+                {
+                    throw new ArgumentException("Prescription price and quantity must be finite non-negative numbers.", nameof(prescriptions));
+                }
+
+                // Treat the server-side unit price and quantity as the source of the line total.
+                // The browser also calculates totals as price * quantity for Product, Recipe and Service.
+                item.Total = Math.Round(item.Price * item.Quantity, 2, MidpointRounding.AwayFromZero);
+            }
+
             return prescriptionItems;
         }
 
@@ -67,8 +80,7 @@ namespace Application.Services.Implementations
             var paidPayments = await _unitOfWork.OrdersPaymentRepository.GetPaidByOrderId(dbName, medicalRecord.Id, "MedicalRecord");
 
             var grossTotal = (services?.Price ?? 0) + (prescriptions?.Sum(x => x.Total) ?? 0);
-            var discountTotal = medicalRecord.DiscountTotal ?? 0;
-            var netTotal = medicalRecord.TotalDiscounted ?? (grossTotal - discountTotal);
+            var netTotal = ApplyMedicalRecordBillingTotals(medicalRecord, grossTotal);
 
             return (medicalRecord, grossTotal, netTotal, paidPayments);
         }
@@ -77,6 +89,54 @@ namespace Application.Services.Implementations
         {
             if (string.IsNullOrWhiteSpace(discountMethod)) return "none";
             return discountMethod.Trim().ToLowerInvariant();
+        }
+
+        private static double ApplyMedicalRecordBillingTotals(MedicalRecords medicalRecord, double grossTotal)
+        {
+            if (!double.IsFinite(grossTotal) || grossTotal < 0)
+            {
+                throw new InvalidOperationException("Medical record total is invalid.");
+            }
+
+            var method = NormalizeDiscountMethod(medicalRecord.DiscountMethod);
+            double discountTotal;
+
+            if (method == "percentage")
+            {
+                var discountValue = medicalRecord.DiscountValue ?? 0;
+                if (!double.IsFinite(discountValue) || discountValue < 0 || discountValue > 100)
+                {
+                    throw new InvalidOperationException("Stored percentage discount is invalid.");
+                }
+
+                discountTotal = Math.Round(grossTotal * discountValue / 100, 2, MidpointRounding.AwayFromZero);
+            }
+            else if (method == "price")
+            {
+                discountTotal = medicalRecord.DiscountValue ?? medicalRecord.DiscountTotal ?? 0;
+            }
+            else if (method == "none")
+            {
+                // Preserve fixed discounts created by older records that have no DiscountMethod.
+                discountTotal = string.IsNullOrWhiteSpace(medicalRecord.DiscountMethod)
+                    ? medicalRecord.DiscountTotal ?? 0
+                    : 0;
+            }
+            else
+            {
+                throw new InvalidOperationException("Stored discount method is invalid.");
+            }
+
+            if (!double.IsFinite(discountTotal) || discountTotal < 0 || discountTotal > grossTotal)
+            {
+                throw new InvalidOperationException("Discount cannot exceed the updated medical record total.");
+            }
+
+            var netTotal = Math.Round(grossTotal - discountTotal, 2, MidpointRounding.AwayFromZero);
+            medicalRecord.Total = grossTotal;
+            medicalRecord.DiscountTotal = discountTotal > 0 ? discountTotal : null;
+            medicalRecord.TotalDiscounted = discountTotal > 0 ? netTotal : null;
+            return netTotal;
         }
 
         private static string ResolvePaymentStatus(double totalPaid, double netTotal)
@@ -370,11 +430,31 @@ namespace Application.Services.Implementations
                 stage = "before_primary_save";
                 _logger.LogInformation("[PHARMACY_UPDATE] Stage=before_primary_save Tenant={Tenant} MedicalRecordId={MedicalRecordId}", dbName, medicalRecordId);
                 var medicalRecords = await _unitOfWork.MedicalRecordsRepository.GetById(dbName, medicalRecordId);
+                if (medicalRecords == null)
+                {
+                    throw new Exception("MedicalRecord not found");
+                }
                 var appointment = await _unitOfWork.AppointmentRepository.GetById(dbName, medicalRecords.AppointmentId);
                 var service = appointment != null
                     ? await _unitOfWork.ServicesRepository.GetById(dbName, appointment.ServiceId)
                     : null;
+                var servicePrice = service?.Price ?? 0;
                 var medicalRecordsPrescriptions = await _unitOfWork.MedicalRecordsPrescriptionsRepository.GetByMedicalRecordId(dbName, medicalRecordId);
+                var paidPayments = await _unitOfWork.OrdersPaymentRepository.GetPaidByOrderId(dbName, medicalRecordId, "MedicalRecord");
+                var totalPaid = paidPayments.Sum(x => x.Total);
+                var currentGrossTotal = servicePrice + medicalRecordsPrescriptions.Sum(x => x.Total);
+                var currentNetTotal = ApplyMedicalRecordBillingTotals(medicalRecords, currentGrossTotal);
+                if (totalPaid > 0 && totalPaid + 0.01 >= currentNetTotal)
+                {
+                    throw new InvalidOperationException("Prescriptions cannot be changed after the medical record is fully paid.");
+                }
+
+                var totalNow = servicePrice + request.Sum(x => x.Total);
+                var netTotal = ApplyMedicalRecordBillingTotals(medicalRecords, totalNow);
+                if (netTotal + 0.01 < totalPaid)
+                {
+                    throw new InvalidOperationException("Updated medical record total cannot be less than payments already received.");
+                }
                     if (medicalRecordsPrescriptions.Count() > 0)
                     {
                         foreach (var pItem in medicalRecordsPrescriptions)
@@ -402,8 +482,6 @@ namespace Application.Services.Implementations
                             await _unitOfWork.MedicalRecordsPrescriptionsRepository.Remove(dbName, pItem.Id);
                         }
                     }
-                    var servicePrice = service?.Price ?? 0;
-                    var totalNow = servicePrice;
                     var prescriptionData = new List<MedicalRecordsPrescriptions>();
 
                     foreach (var pItem in request)
@@ -440,7 +518,6 @@ namespace Application.Services.Implementations
                             await _unitOfWork.ProductStockRepository.Update(dbName, tuple.Item1);
                             await _unitOfWork.ProductStockHistoricalRepository.Add(dbName, tuple.Item2);
                         }
-                        totalNow += pItem.Total;
                     }
 
                     var savedPrescriptionCount = (await _unitOfWork.MedicalRecordsPrescriptionsRepository
@@ -452,9 +529,15 @@ namespace Application.Services.Implementations
                     }
 
                     // **Step 4: Update total harga prescription**
-                    FormatUtil.SetDateBaseEntity<MedicalRecords>(medicalRecords);
-                    medicalRecords.Total = totalNow;
-                    await _unitOfWork.MedicalRecordsRepository.Update(dbName, medicalRecords);
+                    var latestPayment = paidPayments.OrderByDescending(x => x.Date).ThenByDescending(x => x.Id).FirstOrDefault();
+                    await UpdateMedicalRecordPaymentStateAsync(
+                        dbName,
+                        medicalRecords,
+                        totalNow,
+                        netTotal,
+                        totalPaid,
+                        latestPayment?.PaymentMethodId,
+                        canCreateJournal: true);
                     _logger.LogInformation("[PHARMACY_UPDATE] Stage=after_primary_save Tenant={Tenant} MedicalRecordId={MedicalRecordId}", dbName, medicalRecordId);
 
                     // **Step 5: Simpan event log**
@@ -484,7 +567,7 @@ namespace Application.Services.Implementations
                 var currentUserId = await _currentUser.UserId;
                 var billing = await GetBillingSnapshotAsync(dbName, medicalRecordId);
                 var totalPaid = billing.PaidPayments.Sum(x => x.Total);
-                var currentNetTotal = billing.MedicalRecord.TotalDiscounted ?? billing.GrossTotal;
+                var currentNetTotal = billing.NetTotal;
 
                 if (totalPaid >= currentNetTotal && totalPaid > 0)
                 {
@@ -748,6 +831,10 @@ namespace Application.Services.Implementations
 
                 var currentUserId = await _currentUser.UserId;
                 var medicalRecords = await _unitOfWork.MedicalRecordsRepository.GetById(dbName, request.MedicalRecordsId);
+                if (medicalRecords == null)
+                {
+                    throw new Exception("MedicalRecord not found");
+                }
                 var appointment = await _unitOfWork.AppointmentRepository.GetById(dbName, medicalRecords.AppointmentId);
                 var services = await _unitOfWork.ServicesRepository.GetById(dbName, appointment.ServiceId);
                 var staff = await _unitOfWork.ProfileRepository.GetById(dbName, medicalRecords.StaffId);
@@ -758,18 +845,37 @@ namespace Application.Services.Implementations
                 var prescriptionData = new List<MedicalRecordsPrescriptions>();
                 var diagnoseData = new List<MedicalRecordsDiagnoses>();
                 var stockChanges = new List<MedicalRecordStockChangeRequest>();
+                var totalPaid = 0d;
+                var projectedNetTotal = 0d;
 
                 medicalRecords.EndDate = DateTime.Now;
 
                 if (request.Prescriptions.Any())
                 {
                     var servicePrice = services?.Price ?? 0;
-                    var currentTotal = servicePrice;
+                    var currentPrescriptions = await _unitOfWork.MedicalRecordsPrescriptionsRepository.GetByMedicalRecordId(dbName, request.MedicalRecordsId);
+                    var totalPrescription = request.Prescriptions.Sum(x => x.Total);
+                    var projectedGrossTotal = servicePrice + totalPrescription;
+                    var paidPayments = await _unitOfWork.OrdersPaymentRepository.GetPaidByOrderId(dbName, medicalRecords.Id, "MedicalRecord");
+                    totalPaid = paidPayments.Sum(x => x.Total);
+                    if (isOpname || isEdit)
+                    {
+                        var currentGrossTotal = servicePrice + currentPrescriptions.Sum(x => x.Total);
+                        var currentNetTotal = ApplyMedicalRecordBillingTotals(medicalRecords, currentGrossTotal);
+                        if (totalPaid > 0 && totalPaid + 0.01 >= currentNetTotal)
+                        {
+                            throw new InvalidOperationException("Prescriptions cannot be changed after the medical record is fully paid.");
+                        }
+                    }
+
+                    projectedNetTotal = ApplyMedicalRecordBillingTotals(medicalRecords, projectedGrossTotal);
+                    if (projectedNetTotal + 0.01 < totalPaid)
+                    {
+                        throw new InvalidOperationException("Updated medical record total cannot be less than payments already received.");
+                    }
 
                     if (isOpname || isEdit)
                     {
-                        var currentPrescriptions = await _unitOfWork.MedicalRecordsPrescriptionsRepository.GetByMedicalRecordId(dbName, request.MedicalRecordsId);
-
                         foreach (var pItem in currentPrescriptions)
                         {
                             // **Step 1: Kembalikan stok untuk prescription yang akan dihapus**
@@ -789,12 +895,10 @@ namespace Application.Services.Implementations
                         await _unitOfWork.ProductStockRepository.ApplyMedicalRecordStockChanges(dbName, stockChanges);
                         stockChanges.Clear();
 
-                        currentTotal = servicePrice;
                         await _unitOfWork.MedicalRecordsPrescriptionsRepository.DeactivateByMedicalRecordId(dbName, request.MedicalRecordsId);
                     }
 
-                    var totalPrescription = request.Prescriptions.Sum(x => x.Total);
-                    medicalRecords.Total = currentTotal + totalPrescription;
+                    medicalRecords.Total = projectedGrossTotal;
 
                     foreach (var pItem in request.Prescriptions)
                     {
@@ -860,8 +964,18 @@ namespace Application.Services.Implementations
                     await _unitOfWork.EventLogRepository.AddEventLogByParams(dbName, currentUserId, appointment.Id, "PostAllMedicalRecords", MethodType.Update, nameof(Appointments), $"Update status to : {appointment.StatusId}");
                 }
 
-                FormatUtil.SetDateBaseEntity(medicalRecords);
-                await _unitOfWork.MedicalRecordsRepository.Update(dbName, medicalRecords);
+                var latestPrescriptionPayment = totalPaid > 0
+                    ? (await _unitOfWork.OrdersPaymentRepository.GetPaidByOrderId(dbName, medicalRecords.Id, "MedicalRecord"))
+                        .OrderByDescending(x => x.Date).ThenByDescending(x => x.Id).FirstOrDefault()
+                    : null;
+                await UpdateMedicalRecordPaymentStateAsync(
+                    dbName,
+                    medicalRecords,
+                    medicalRecords.Total,
+                    projectedNetTotal,
+                    totalPaid,
+                    latestPrescriptionPayment?.PaymentMethodId,
+                    canCreateJournal: true);
 
                 if (request.Notes != null)
                 {
@@ -1176,13 +1290,7 @@ namespace Application.Services.Implementations
                     : null;
                 var prescriptions = await _unitOfWork.MedicalRecordsPrescriptionsRepository.GetByMedicalRecordId(dbName, medicalRecord.Id);
                 var recalculatedTotal = (services?.Price ?? 0) + (prescriptions?.Sum(x => x.Total) ?? 0);
-                medicalRecord.Total = recalculatedTotal;
-
-                var totalPrice = medicalRecord.TotalDiscounted ?? (recalculatedTotal - (medicalRecord.DiscountTotal ?? 0));
-                if (totalPrice < 0)
-                {
-                    throw new Exception("Medical record total is invalid. Update the discount before taking payment.");
-                }
+                var totalPrice = ApplyMedicalRecordBillingTotals(medicalRecord, recalculatedTotal);
 
                 var totalPayments = getTotalLastPayment + request.Total;
                 var isDownPayment = request.Note?.Contains("down payment", StringComparison.OrdinalIgnoreCase) == true;
@@ -1337,7 +1445,7 @@ namespace Application.Services.Implementations
                 var billing = await GetBillingSnapshotAsync(dbName, payment.OrderId);
                 var totalPaidBefore = billing.PaidPayments.Sum(x => x.Total);
                 var otherPaidTotal = billing.PaidPayments.Where(x => x.Id != paymentId).Sum(x => x.Total);
-                var netTotal = billing.MedicalRecord.TotalDiscounted ?? (billing.GrossTotal - (billing.MedicalRecord.DiscountTotal ?? 0));
+                var netTotal = billing.NetTotal;
 
                 if (totalPaidBefore >= netTotal && !string.Equals(billing.MedicalRecord.PaymentStatus, "Paid Less", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1456,17 +1564,36 @@ namespace Application.Services.Implementations
 
             var getOpname = await _unitOfWork.OpnamesRepository.GetById(dbName, dataOpnamePatients.OpnameId);
             var duration = FormatUtil.CalculateDaysBetween(dataOpnamePatients.StartTime, DateTime.Now);
+            var totalOpnamePrice = dataOpnamePatients.Price * duration;
+
+            var prescriptions = await _unitOfWork.MedicalRecordsPrescriptionsRepository.GetByMedicalRecordId(dbName, getMedical.Id);
+            var checkOpnameService = prescriptions.Where(x => x.ProductId == 0 && x.ProductName == getOpname.Name).FirstOrDefault();
+            var appointmentService = await _unitOfWork.ServicesRepository.GetById(dbName, getAppointment.ServiceId);
+            var currentGrossTotal = (appointmentService?.Price ?? 0) + prescriptions.Sum(x => x.Total);
+            var paidPayments = await _unitOfWork.OrdersPaymentRepository.GetPaidByOrderId(dbName, getMedical.Id, "MedicalRecord");
+            var totalPaid = paidPayments.Sum(x => x.Total);
+            var currentNetTotal = ApplyMedicalRecordBillingTotals(getMedical, currentGrossTotal);
+            if (totalPaid > 0 && totalPaid + 0.01 >= currentNetTotal)
+            {
+                throw new InvalidOperationException("Opname charges cannot be added after the medical record is fully paid.");
+            }
+
+            var projectedGrossTotal = currentGrossTotal
+                + (checkOpnameService == null ? totalOpnamePrice : 0);
+            var projectedNetTotal = ApplyMedicalRecordBillingTotals(getMedical, projectedGrossTotal);
+            if (projectedNetTotal + 0.01 < totalPaid)
+            {
+                throw new InvalidOperationException("Updated medical record total cannot be less than payments already received.");
+            }
 
             //update status patient opname to done
             dataOpnamePatients.Status = "Done";
             dataOpnamePatients.EndTime = DateTime.Now;
-            dataOpnamePatients.TotalPrice = dataOpnamePatients.Price * duration;
+            dataOpnamePatients.TotalPrice = totalOpnamePrice;
             FormatUtil.SetDateBaseEntity(dataOpnamePatients, true);
             await _unitOfWork.OpnamePatientsRepository.Update(dbName, dataOpnamePatients);
 
             //check sudah ada opname yg sama atau belum
-            var prescriptions = await _unitOfWork.MedicalRecordsPrescriptionsRepository.GetByMedicalRecordId(dbName, getMedical.Id);
-            var checkOpnameService = prescriptions.Where(x => x.ProductId == 0 && x.ProductName == getOpname.Name).FirstOrDefault();
             if (checkOpnameService == null)
             {
                 //add opname as prescription
@@ -1491,11 +1618,17 @@ namespace Application.Services.Implementations
                 entity.Id = newId;
 
                 //update medicalRecords total
-                var totalNow = getMedical.Total + newPrescription.Total;
-                getMedical.Total = totalNow;
-                FormatUtil.SetDateBaseEntity(getMedical, true);
-                await _unitOfWork.MedicalRecordsRepository.Update(dbName, getMedical);
             }
+
+            var latestPayment = paidPayments.OrderByDescending(x => x.Date).ThenByDescending(x => x.Id).FirstOrDefault();
+            await UpdateMedicalRecordPaymentStateAsync(
+                dbName,
+                getMedical,
+                projectedGrossTotal,
+                projectedNetTotal,
+                totalPaid,
+                latestPayment?.PaymentMethodId,
+                canCreateJournal: true);
 
             //update appointment status to pharmacy (4)
             getAppointment.StatusId = 4; // Update status to Pharmacy

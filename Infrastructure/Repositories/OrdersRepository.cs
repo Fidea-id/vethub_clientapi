@@ -7,11 +7,14 @@ using Domain.Entities.Responses.Masters;
 using Domain.Interfaces.Clients;
 using Infrastructure.Data;
 using Infrastructure.Utils;
+using System.Data;
 
 namespace Infrastructure.Repositories
 {
     public class OrdersRepository : GenericRepository<Orders, OrdersFilter>, IOrdersRepository
     {
+        internal const int OrderChildBatchSize = 500;
+
         public OrdersRepository(IDBFactory context) : base(context)
         {
         }
@@ -72,12 +75,31 @@ namespace Infrastructure.Repositories
 
                 conditions.Add("o.IsActive = 1");
 
-                if (filter.Month.HasValue)
+                var validYear = filter.Year is >= 1 and < 9999;
+                var validMonth = filter.Month is >= 1 and <= 12;
+                var useYearMonthRange = filter.Month.HasValue && filter.Year.HasValue && validYear && validMonth;
+                var useYearRange = !filter.Month.HasValue && filter.Year.HasValue && validYear;
+
+                if (useYearMonthRange)
+                {
+                    conditions.Add(@"o.Date >= STR_TO_DATE(CONCAT(LPAD(@Year, 4, '0'), '-', LPAD(@Month, 2, '0'), '-01'), '%Y-%m-%d')
+                                     AND o.Date < DATE_ADD(STR_TO_DATE(CONCAT(LPAD(@Year, 4, '0'), '-', LPAD(@Month, 2, '0'), '-01'), '%Y-%m-%d'), INTERVAL 1 MONTH)");
+                    parameters.Add("Month", filter.Month!.Value);
+                    parameters.Add("Year", filter.Year!.Value);
+                }
+                else if (useYearRange)
+                {
+                    conditions.Add(@"o.Date >= STR_TO_DATE(CONCAT(LPAD(@Year, 4, '0'), '-01-01'), '%Y-%m-%d')
+                                     AND o.Date < DATE_ADD(STR_TO_DATE(CONCAT(LPAD(@Year, 4, '0'), '-01-01'), '%Y-%m-%d'), INTERVAL 1 YEAR)");
+                    parameters.Add("Year", filter.Year!.Value);
+                }
+
+                if (!useYearMonthRange && filter.Month.HasValue)
                 {
                     conditions.Add("MONTH(o.Date) = @Month");
                     parameters.Add("Month", filter.Month.Value);
                 }
-                if (filter.Year.HasValue)
+                if (!useYearMonthRange && !useYearRange && filter.Year.HasValue)
                 {
                     conditions.Add("YEAR(o.Date) = @Year");
                     parameters.Add("Year", filter.Year.Value);
@@ -156,40 +178,7 @@ namespace Infrastructure.Repositories
 
                 var results = (await _db.QueryAsync<OrderFullResponse>(query, parameters)).ToList();
 
-                var clinicData = new ClientClinicResponse();
-                foreach (var item in results)
-                {
-                    const string productsQuery = @"
-                    SELECT
-                     od.ProductId,
-                     pr.Name AS ProductName,
-                     od.Quantity AS Quantity,
-                     pr.Price AS Price,
-                     od.Discount AS Discount,
-                     od.DiscountType AS DiscountType,
-                     od.TotalPrice AS TotalPrice
-                    FROM Orders o
-                    LEFT JOIN OrdersDetail od ON o.Id = od.OrderId
-                    LEFT JOIN Products pr ON od.ProductId = pr.Id
-                    WHERE o.Id = @OrderId AND o.IsActive = 1";
-                    item.OrderProducts = await _db.QueryAsync<OrdersDetailResponse>(productsQuery, new { OrderId = item.Id });
-
-                    const string paymentQuery = @"
-                    SELECT
-                        o.Id AS OrderId,
-                        op.PaymentMethodId,
-                        pm.Name,
-                        op.Date,
-                        op.Total,
-                        op.Status
-                    FROM Orders o
-                    JOIN OrdersPayment op ON o.Id = op.OrderId
-                    JOIN PaymentMethod pm ON pm.Id = op.PaymentMethodId
-                    WHERE o.Id = @OrderId AND op.Type = @PaymentType AND o.IsActive = 1";
-                    item.OrderPayments = await _db.QueryAsync<OrdersPaymentResponse>(paymentQuery, new { OrderId = item.Id, PaymentType = "Order" });
-
-                    item.ClinicData = clinicData;
-                }
+                await PopulateOrderChildrenAsync(_db, results);
 
                 var result = new DataResultDTO<OrderFullResponse>
                 {
@@ -226,49 +215,114 @@ namespace Infrastructure.Repositories
                 LEFT JOIN Owners c ON o.ClientId = c.Id";
                 if (thisMonth)
                 {
-                    query += " WHERE MONTH(o.Date) = MONTH(CURRENT_DATE()) AND YEAR(o.Date) = YEAR(CURRENT_DATE()) AND o.IsActive = 1;";
+                    query += " WHERE o.Date >= DATE_FORMAT(CURRENT_DATE(), '%Y-%m-01') AND o.Date < DATE_FORMAT(DATE_ADD(CURRENT_DATE(), INTERVAL 1 MONTH), '%Y-%m-01') AND o.IsActive = 1;";
                 }
                 else
                 {
                     query += " WHERE o.IsActive = 1;";
                 }
-                var results = await _db.QueryAsync<OrderFullResponse>(query);
-
-                var clinicData = new ClientClinicResponse();
-                foreach (var item in results)
-                {
-                    const string productsQuery = @"
-                    SELECT
-                     od.ProductId,
-                     pr.Name AS ProductName,
-                     od.Quantity AS Quantity,
-                     pr.Price AS Price,
-                     od.Discount AS Discount,
-                     od.DiscountType AS DiscountType,
-                     od.TotalPrice AS TotalPrice
-                    FROM Orders o
-                    LEFT JOIN OrdersDetail od ON o.Id = od.OrderId
-                    LEFT JOIN Products pr ON od.ProductId = pr.Id
-                    WHERE o.Id = @OrderId AND o.IsActive = 1";
-                    item.OrderProducts = await _db.QueryAsync<OrdersDetailResponse>(productsQuery, new { OrderId = item.Id });
-
-                    const string paymentQuery = @"
-                    SELECT
-                        o.Id AS OrderId,
-                        op.PaymentMethodId,
-                        pm.Name,
-                        op.Date,
-                        op.Total,
-                        op.Status
-                    FROM Orders o
-                    JOIN OrdersPayment op ON o.Id = op.OrderId
-                    JOIN PaymentMethod pm ON pm.Id = op.PaymentMethodId
-                    WHERE o.Id = @OrderId AND op.Type = @PaymentType AND o.IsActive = 1";
-                    item.OrderPayments = await _db.QueryAsync<OrdersPaymentResponse>(paymentQuery, new { OrderId = item.Id, PaymentType = "Order" });
-
-                    item.ClinicData = clinicData;
-                }
+                var results = (await _db.QueryAsync<OrderFullResponse>(query)).ToList();
+                await PopulateOrderChildrenAsync(_db, results);
                 return results;
+            }
+        }
+
+        private static async Task PopulateOrderChildrenAsync(IDbConnection db, IList<OrderFullResponse> orders)
+        {
+            if (orders.Count == 0)
+            {
+                return;
+            }
+
+            var clinicData = new ClientClinicResponse();
+            const string batchedChildrenQuery = @"
+                SELECT
+                    o.Id AS ParentOrderId,
+                    od.Id AS DetailRowId,
+                    od.ProductId,
+                    pr.Name AS ProductName,
+                    od.Quantity AS Quantity,
+                    pr.Price AS Price,
+                    od.Discount AS Discount,
+                    od.DiscountType AS DiscountType,
+                    od.TotalPrice AS TotalPrice
+                FROM Orders o
+                LEFT JOIN OrdersDetail od ON o.Id = od.OrderId
+                LEFT JOIN Products pr ON od.ProductId = pr.Id
+                WHERE o.Id IN @OrderIds AND o.IsActive = 1
+                ORDER BY o.Id ASC, od.Id ASC;
+
+                SELECT
+                    o.Id AS ParentOrderId,
+                    o.Id AS OrderId,
+                    op.PaymentMethodId,
+                    pm.Name,
+                    op.Date,
+                    op.Total,
+                    op.Status
+                FROM Orders o
+                JOIN OrdersPayment op ON o.Id = op.OrderId
+                JOIN PaymentMethod pm ON pm.Id = op.PaymentMethodId
+                WHERE o.Id IN @OrderIds AND op.Type = @PaymentType AND o.IsActive = 1
+                ORDER BY o.Id ASC, op.Date ASC, op.Id ASC;";
+
+            for (var offset = 0; offset < orders.Count; offset += OrderChildBatchSize)
+            {
+                var batch = orders.Skip(offset).Take(OrderChildBatchSize).ToList();
+                var parameters = new { OrderIds = batch.Select(order => order.Id).ToArray(), PaymentType = "Order" };
+                using var multi = await db.QueryMultipleAsync(batchedChildrenQuery, parameters);
+
+                var productRows = (await multi.ReadAsync<OrderProductBatchRow>()).ToList();
+                var paymentRows = (await multi.ReadAsync<OrderPaymentBatchRow>()).ToList();
+
+                MapOrderChildren(batch, productRows, paymentRows, clinicData);
+            }
+        }
+
+        internal static void MapOrderChildren(
+            IList<OrderFullResponse> orders,
+            IReadOnlyCollection<OrderProductBatchRow> productRows,
+            IReadOnlyCollection<OrderPaymentBatchRow> paymentRows,
+            ClientClinicResponse clinicData)
+        {
+            var productsByOrder = productRows
+                    .GroupBy(row => row.ParentOrderId)
+                    .ToDictionary(
+                        group => group.Key,
+                        group => (IEnumerable<OrdersDetailResponse>)group.Select(row => new OrdersDetailResponse
+                        {
+                            ProductId = row.ProductId,
+                            ProductName = row.ProductName!,
+                            Quantity = row.Quantity,
+                            Price = row.Price,
+                            Discount = row.Discount,
+                            DiscountType = row.DiscountType,
+                            TotalPrice = row.TotalPrice
+                        }).ToList());
+
+            var paymentsByOrder = paymentRows
+                    .GroupBy(row => row.ParentOrderId)
+                    .ToDictionary(
+                        group => group.Key,
+                        group => (IEnumerable<OrdersPaymentResponse>)group.Select(row => new OrdersPaymentResponse
+                        {
+                            OrderId = row.OrderId,
+                            PaymentMethodId = row.PaymentMethodId,
+                            Name = row.Name!,
+                            Date = row.Date,
+                            Total = row.Total,
+                            Status = row.Status!
+                        }).ToList());
+
+            foreach (var order in orders)
+            {
+                order.OrderProducts = productsByOrder.TryGetValue(order.Id, out var products)
+                    ? products
+                    : Array.Empty<OrdersDetailResponse>();
+                order.OrderPayments = paymentsByOrder.TryGetValue(order.Id, out var payments)
+                    ? payments
+                    : Array.Empty<OrdersPaymentResponse>();
+                order.ClinicData = clinicData;
             }
         }
 
@@ -327,7 +381,8 @@ namespace Infrastructure.Repositories
                 FROM Orders o
                 LEFT JOIN OrdersDetail od ON o.Id = od.OrderId
                 LEFT JOIN Products pr ON od.ProductId = pr.Id
-                WHERE o.Id = @OrderId AND o.IsActive = 1";
+                WHERE o.Id = @OrderId AND o.IsActive = 1
+                ORDER BY od.Id ASC";
                 results.OrderProducts = await _db.QueryAsync<OrdersDetailResponse>(productsQuery, new { OrderId = id });
 
                 const string paymentQuery = @"
@@ -341,7 +396,8 @@ namespace Infrastructure.Repositories
                 FROM Orders o
                 JOIN OrdersPayment op ON o.Id = op.OrderId
                 JOIN PaymentMethod pm ON pm.Id = op.PaymentMethodId
-                WHERE o.Id = @OrderId AND op.Type = @PaymentType AND o.IsActive = 1";
+                WHERE o.Id = @OrderId AND op.Type = @PaymentType AND o.IsActive = 1
+                ORDER BY op.Date ASC, op.Id ASC";
                 results.OrderPayments = await _db.QueryAsync<OrdersPaymentResponse>(paymentQuery, new { OrderId = id, PaymentType = "Order" });
                 results.ClinicData = clinicData;
                 return results;
@@ -389,5 +445,29 @@ namespace Infrastructure.Repositories
                 return await _db.QueryAsync<MonthlyDataChart>(query);
             }
         }
+    }
+
+    internal sealed class OrderProductBatchRow
+    {
+        public int ParentOrderId { get; set; }
+        public int? DetailRowId { get; set; }
+        public int ProductId { get; set; }
+        public string? ProductName { get; set; }
+        public double Quantity { get; set; }
+        public double Price { get; set; }
+        public double? Discount { get; set; }
+        public string? DiscountType { get; set; }
+        public double TotalPrice { get; set; }
+    }
+
+    internal sealed class OrderPaymentBatchRow
+    {
+        public int ParentOrderId { get; set; }
+        public int OrderId { get; set; }
+        public int PaymentMethodId { get; set; }
+        public string? Name { get; set; }
+        public DateTime Date { get; set; }
+        public double Total { get; set; }
+        public string? Status { get; set; }
     }
 }
